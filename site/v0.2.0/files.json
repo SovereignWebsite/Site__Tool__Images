@@ -1,0 +1,21 @@
+{
+ "version": "v0.2.0",
+ "licence": "Apache-2.0",
+ "source": [
+  "https://github.com/SovereignWebsite/Site__Agent__Dev at cb6c96a, see-inside/index.html of cl-1.rm.evidence: written anew after it"
+ ],
+ "sha256": {
+  "README.md": "d594901a08c114835719040b54f8b82222308479a89835f5426a09dad65f6a1c",
+  "example.png": "d57e02040e8a24253a1babfebfe6f30e683125d2060c6bc4b55681e687cf6fef",
+  "index.html": "93f020aa6371505a7bbec084a8c9be8c83f5b37b2b84e0db0f9bdfb122292ece",
+  "markdown.mjs": "5e92cdee07f13f155da5b92511e424547889f18563a6e4b204e769bc08775d86",
+  "page/menu.js": "9701d81acb68e6de12831dcd183db9f73691f642263d572946381dec1ef04f94",
+  "page/page.css": "b7e4be97926317ccf1764ac4954eba8d1633af9ebcfc07cb858c8da9f2e9f32c",
+  "page/page.js": "e99119fab8802035828b7715a2418b22219c5069e61a0a5d32b50b9eb5b3f89a",
+  "page/theme.css": "d479a7d1d5c49c30b03bc3ffeb3ee3f16bbcf0430505e78c2eccb32ec8d34696",
+  "see-inside.mjs": "8966feb3843955b236e6ad2e57f20baa833694639d81b825846bb300d2d7f5fb",
+  "viewer.css": "4c694e5a0b3b003355ba4db294aa8f59aa36b80fa8264a42a20a70d1afd356e4",
+  "viewer.mjs": "ae212f9fd5b1af7d2b5f5b077682a8deb4b65484a52540844cfd0cc7ef13436f",
+  "words.mjs": "d55ff4b8a2b773c9d491f05ca833644f3024077cc610cb97c8c68eece505985d"
+ }
+}
