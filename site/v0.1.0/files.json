@@ -1,0 +1,11 @@
+{
+ "version": "v0.1.0",
+ "licence": "Apache-2.0",
+ "source": [
+  "https://github.com/SovereignWebsite/Site__Agent__Dev at cb6c96a, see-inside/index.html of cl-1.rm.evidence: written anew after it"
+ ],
+ "sha256": {
+  "README.md": "ebe5e7eae48c4ed939dc75a2ea4f7f2a3d80dd10482dbbb966603d0d6cf6cf64",
+  "see-inside.mjs": "3482cf73a537c30c250693a9778055a518fc733b2a745e29484a807056312616"
+ }
+}
