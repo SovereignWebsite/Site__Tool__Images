@@ -1,26 +1,13 @@
 /* see-inside.mjs against pictures that this test makes itself: honest ones, and ones that lie. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { deflateRawSync, deflateSync, crc32 } from 'node:zlib'
+import { deflateSync } from 'node:zlib'
 import { readFileSync, readdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { look, openFile, plain, kindOf, SeeFault, LIMITS, BLIND } from '../site/v0.1.0/see-inside.mjs'
+import { u8, cat, blob, chunk, png, SIG, zip, seg, jpeg, riff, webp } from './makers.mjs'
+import { look, openFile, onlyZip, plain, kindOf, SeeFault, LIMITS, BLIND } from '../site/v0.2.0/see-inside.mjs'
 
-const u8 = x => typeof x === 'string' ? new TextEncoder().encode(x) : x, cat = (...x) => Buffer.concat(x.map(p => Buffer.from(u8(p)))), blob = (...x) => new Blob([cat(...x)]), fails = (p, code) => assert.rejects(p, e => e instanceof SeeFault && e.code === code)
-const chunk = (type, data = '') => { const d = Buffer.from(u8(data)), h = Buffer.alloc(8), c = Buffer.alloc(4); h.writeUInt32BE(d.length); h.write(type, 4, 'latin1'); c.writeUInt32BE(crc32(cat(h.subarray(4), d))); return cat(h, d, c) }
-const SIG = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), HEAD = Buffer.from([0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]), png = (...notes) => cat(SIG, chunk('IHDR', HEAD), ...notes, chunk('IDAT', deflateSync(Buffer.alloc(9))), chunk('IEND'))
-/** A ZIP. Each file: { name, data, how, flags, size, crc, inner, at }: what is given in place of the truth is a lie. off: added to each place; count: another number of files; note: a comment. */
-function zip(files, { off = 0, count = files.length, note = '' } = {}) {
-    const parts = [], list = []; let at = 0
-    for (const f of files) {
-        const data = Buffer.from(u8(f.data ?? '')), how = f.how ?? 8, packed = how === 8 ? deflateRawSync(data) : data, name = Buffer.from(u8(f.name)), inner = Buffer.from(u8(f.inner ?? f.name)), crc = f.crc ?? crc32(data), size = f.size ?? data.length, h = Buffer.alloc(30), c = Buffer.alloc(46)
-        h.writeUInt32LE(0x04034b50); h.writeUInt16LE(how, 8); h.writeUInt32LE(crc, 14); h.writeUInt32LE(packed.length, 18); h.writeUInt32LE(size, 22); h.writeUInt16LE(inner.length, 26)
-        c.writeUInt32LE(0x02014b50); c.writeUInt16LE(f.flags ?? 0, 8); c.writeUInt16LE(how, 10); c.writeUInt32LE(crc, 16); c.writeUInt32LE(packed.length, 20); c.writeUInt32LE(size, 24); c.writeUInt16LE(name.length, 28); c.writeUInt32LE(f.at ?? at + off, 42); parts.push(h, inner, packed); list.push(c, name); at += 30 + inner.length + packed.length
-    }
-    const e = Buffer.alloc(22), l = Buffer.concat(list); e.writeUInt32LE(0x06054b50); e.writeUInt16LE(count, 8); e.writeUInt16LE(count, 10); e.writeUInt32LE(l.length, 12); e.writeUInt32LE(at + off, 16); e.writeUInt16LE(note.length, 20); return cat(Buffer.concat(parts), l, e, note)
-}
-const seg = (m, data) => { const d = Buffer.from(u8(data)); return cat(Uint8Array.of(255, m, d.length + 2 >> 8, d.length + 2 & 255), d) }, SCAN = cat(seg(0xda, Uint8Array.of(1, 1, 0, 0, 63, 0)), Uint8Array.of(1, 2, 255, 0, 3, 255, 208, 4)), jpeg = (...segs) => cat(Uint8Array.of(255, 216), seg(0xe0, 'JFIF\0\x01\x01\0\0\x01\0\x01\0\0'), ...segs, seg(0xc0, Uint8Array.of(8, 0, 5, 0, 7, 1, 1, 17, 0)), SCAN, Uint8Array.of(255, 217))
-const riff = (type, data) => { const d = Buffer.from(u8(data)), h = Buffer.alloc(8); h.write(type, 0, 'latin1'); h.writeUInt32LE(d.length, 4); return cat(h, d, d.length & 1 ? '\0' : '') }, webp = (...c) => { const body = cat('WEBP', riff('VP8L', Uint8Array.of(47, 6, 0, 1, 0, 9)), ...c), h = Buffer.alloc(8); h.write('RIFF'); h.writeUInt32LE(body.length, 4); return cat(h, body) }
+const fails = (p, code) => assert.rejects(p, e => e instanceof SeeFault && e.code === code)
 
 test('a picture with nothing in it: nothing is found, and its size and hash are right', async () => {
     for (const [kind, p, w, h] of [['png', png(), 2, 3], ['jpeg', jpeg(), 7, 5], ['webp', webp(), 7, 5]]) { const s = await look(blob(p)); assert.deepEqual([s.kind, s.width, s.height, s.looked, s.end, s.after, s.notes, s.zip, s.size], [kind, w, h, 'all', p.length, null, [], null, p.length], kind); assert.equal(s.sha256, createHash('sha256').update(p).digest('hex')) }
@@ -41,9 +28,13 @@ test('a ZIP in a part of the PNG, before its end; a ZIP far from the end; a ZIP 
 test('more than one ZIP: the last with files is shown, and the others are counted; a ZIP that is a file of it is no other', async () => {
     const real = zip([{ name: 'real.txt', data: 'r' }]), decoy = zip([{ name: 'decoy.txt', data: 'd' }]), empty = zip([]), names = s => s.zip.files.map(f => f.name), z64 = cat('PK\x06\x07', Buffer.alloc(16), 'PK\x05\x06', Buffer.alloc(4), Buffer.alloc(12, 255), '\0\0')
     let s = await look(blob(png(), real, decoy)); assert.deepEqual([names(s), s.zip.others], [['decoy.txt'], 1]); s = await look(blob(png(chunk('ziPp', real)), decoy)); assert.deepEqual([names(s), s.zip.others], [['decoy.txt'], 1]); assert.equal((await look(blob(png(), real))).zip.others, 0)
-    s = await look(blob(png(), real, empty)); assert.deepEqual([names(s), s.zip.others], [['real.txt'], 0], 'an empty one hides nothing'); s = await look(blob(png(), empty)); assert.deepEqual([names(s), s.zip.from, s.zip.place], [[], png().length, 'after']); s = await look(blob(png(), real, z64)); assert.deepEqual([names(s), s.zip.others, s.zip.state], [['real.txt'], 1, 'read']); s = await look(blob(png(), z64)); assert.deepEqual([s.zip.state, s.zip.others], ['zip64', 0])
+    s = await look(blob(png(), real, empty)); assert.deepEqual([names(s), s.zip.others, s.zip.emptyAtEnd], [['real.txt'], 0, true], 'an empty one hides nothing, and is told'); assert.equal((await look(blob(png(), empty, real))).zip.emptyAtEnd, false); s = await look(blob(png(), empty)); assert.deepEqual([names(s), s.zip.from, s.zip.place], [[], png().length, 'after']); s = await look(blob(png(), real, z64)); assert.deepEqual([names(s), s.zip.others, s.zip.state], [['real.txt'], 1, 'read']); s = await look(blob(png(), z64)); assert.deepEqual([s.zip.state, s.zip.others], ['zip64', 0])
     const inner = [{ name: 'a.zip', data: real, how: 0 }, { name: 'b.zip', data: decoy, how: 0 }, { name: 'c' }]; s = await look(blob(png(), zip(inner))); assert.deepEqual([names(s), s.zip.others], [['a.zip', 'b.zip', 'c'], 0]); s = await look(blob(png(), real, zip(inner))); assert.equal(s.zip.others, 1)
     const p = cat(png(), real), over = zip([{ name: 'x', data: '', how: 0 }], { off: p.length }); s = await look(blob(p, over.subarray(0, 31), decoy, over.subarray(31))); assert.equal(s.zip.others, 2, 'moved places do not hide one'); s = await look(blob(png(), ...Array(300).fill(real))); assert.equal(s.zip.others, 100)
+})
+test('all the files as one ZIP: it stands by itself, wherever its places were counted from; not when somebody could be shown other files', async () => {
+    const files = [{ name: 'a.txt', data: 'one' }, { name: 'd/b.bin', data: Uint8Array.of(0, 1), how: 0 }]; for (const off of [0, png().length]) { const only = await onlyZip(blob(png(), zip(files, { off, note: 'hi' }), 'rest')), s = await look(only); assert.equal(only.size, zip(files, { note: 'hi' }).length); assert.deepEqual(Buffer.from(await only.arrayBuffer()), zip(files, { note: 'hi' })); assert.equal((await openFile(only, s.zip.files[0])).text, 'one') }
+    for (const b of [blob(png()), blob(png(), zip(files), zip(files)), blob(png(), zip(files), zip([])), blob(png(), zip(files, { count: 5 }))]) await fails(onlyZip(b), 'damaged')
 })
 test('the notes of a PNG: plain, packed, in another language, and the parts that are not text or not known', async () => {
     const s = await look(blob(png(chunk('tEXt', 'Comment\0caf\u00e9'), chunk('tEXt', Buffer.from('Old\0caf\xe9', 'latin1')), chunk('zTXt', cat('Z\0\0', deflateSync('packed'))), chunk('iTXt', cat('I\0\x01\0pt\0t\0', deflateSync('São'))), chunk('iTXt', 'XML:com.adobe.xmp\0\0\0\0\0<x/>'), chunk('eXIf', 'II*\0'), chunk('caBX', 'j'), chunk('tIME', Uint8Array.of(7, 234, 12, 30, 1, 2, 3)), chunk('heLo', 'who is here'), chunk('zTXt', 'bad\0\0nonsense'))))
@@ -86,7 +77,8 @@ test('any file, cut and changed anywhere: an answer or a SeeFault, never another
         const s = await look(new Blob([b])); for (const f of s.zip?.files ?? []) try { await openFile(new Blob([b]), f) } catch (e) { assert.ok(e instanceof SeeFault, e.stack) }
     }
 })
-test('the module touches no page, no storage, no log and no address; and files.json is true', () => {
-    const at = new URL('../site/v0.1.0/', import.meta.url), code = readFileSync(new URL('see-inside.mjs', at), 'utf8').replace(/\/\*[^]*?\*\//g, '').replace(/\s\/\/ .*$/gm, ''); assert.doesNotMatch(code, /\b(document|window|localStorage|sessionStorage|indexedDB|console|postMessage|fetch|eval|import|innerHTML)\b/); assert.deepEqual(code.match(/https?:[^'"\s]+/g), ['http://ns.adobe.com/xap/1.0/'])
-    const { sha256 } = JSON.parse(readFileSync(new URL('files.json', at))); assert.deepEqual(Object.keys(sha256).sort(), readdirSync(at).filter(f => f !== 'files.json').sort()); for (const [f, h] of Object.entries(sha256)) assert.equal(createHash('sha256').update(readFileSync(new URL(f, at))).digest('hex'), h, f)
+test('the module touches no page, no storage, no log and no address; the viewer asks nothing and takes no markup; and files.json is true', () => {
+    const at = new URL('../site/v0.2.0/', import.meta.url), code = readFileSync(new URL('see-inside.mjs', at), 'utf8').replace(/\/\*[^]*?\*\//g, '').replace(/\s\/\/ .*$/gm, ''); assert.doesNotMatch(code, /\b(document|window|localStorage|sessionStorage|indexedDB|console|postMessage|fetch|eval|import|innerHTML)\b/); assert.deepEqual(code.match(/https?:[^'"\s]+/g), ['http://ns.adobe.com/xap/1.0/'])
+    for (const f of ['viewer.mjs', 'markdown.mjs', 'words.mjs']) assert.doesNotMatch(readFileSync(new URL(f, at), 'utf8').replace(/\/\*[^]*?\*\//g, ''), /\b(localStorage|sessionStorage|indexedDB|console|postMessage|fetch|XMLHttpRequest|sendBeacon|WebSocket|eval|innerHTML|outerHTML|insertAdjacentHTML|setHTMLUnsafe|DOMParser|location|cookie)\b|\bimport\(|https?:/, f)
+    const { sha256 } = JSON.parse(readFileSync(new URL('files.json', at))); assert.deepEqual(Object.keys(sha256).sort(), readdirSync(at, { recursive: true }).filter(f => /\./.test(f) && f !== 'files.json').sort()); for (const [f, h] of Object.entries(sha256)) assert.equal(createHash('sha256').update(readFileSync(new URL(f, at))).digest('hex'), h, f)
 })
