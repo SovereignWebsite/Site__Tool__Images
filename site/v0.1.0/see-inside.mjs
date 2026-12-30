@@ -16,13 +16,15 @@ const no = code => { throw new SeeFault(code) }
 
 // ---------------------------------------------------------------------------------------------------------- text of a stranger
 /* Signs that one does not see, or that turn the direction of a text: with them "exe.gpj" reads as "jpg.exe", and a text can carry words that only a machine reads. */
-const UNSEEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0d\ufeff\uffa0\ufff9-\ufffb\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu
-/** Each such sign becomes a mark that one sees. Gives { text, hidden }: hidden is how many there were. */
-export function plain(text) { let hidden = 0; text = text.replace(UNSEEN, () => { hidden++; return '\ufffd' }); return { text, hidden } }
+const UNSEEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0d\ufeff\uffa0\ufff9-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu
+/* These join or shape letters: emoji, Persian and Mongolian need them, one or two at a time. A long row of them can carry a message. */
+const JOINERS = /[\u180b-\u180d\u180f\u200c\u200d\ufe0e\ufe0f]+/g
+/** Each unseen sign becomes a mark that one sees. Gives { text, hidden, joiners }: hidden is how many there were, joiners the longest row of joiners, which stay in the text. */
+export function plain(text) { let hidden = 0, joiners = 0; text = text.replace(UNSEEN, () => { hidden++; return '\ufffd' }); for (const [row] of text.matchAll(JOINERS)) joiners = Math.max(joiners, row.length); return { text, hidden, joiners } }
 function decode(bytes) { try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) } catch { return new TextDecoder('latin1').decode(bytes) } }
 /** Text of at most LIMITS.text bytes. A letter that the limit cuts in two is left out. */
 function words(bytes) { const cut = bytes.length > LIMITS.text; let n = cut ? LIMITS.text : bytes.length; if (cut) while (n > LIMITS.text - 4 && (bytes[n] & 0xc0) === 0x80) n--; return { ...plain(decode(bytes.subarray(0, n)).replace(/^\ufeff/, '').replace(/\r\n?/g, '\n')), cut } }
-function label(bytes) { const { text, hidden } = plain(decode(bytes.subarray(0, 4096)).replace(/[\t\r\n]/g, '\ufffd')), all = [...text]; return { name: all.length > LIMITS.name ? [...all.slice(0, LIMITS.name - 21), '…', ...all.slice(-20)].join('') : text, hidden } }
+function label(bytes) { const { text, hidden, joiners } = plain(decode(bytes.subarray(0, 4096)).replace(/[\t\r\n]/g, '\ufffd')), all = [...text]; return { name: all.length > LIMITS.name ? [...all.slice(0, LIMITS.name - 21), '…', ...all.slice(-20)].join('') : text, hidden, joiners } }
 const looksText = b => { const s = b.subarray(0, 4096); let odd = 0; for (const c of s) { if (!c) return false; if (c < 9 || c > 13 && c < 32) odd++ } return s.length > 0 && odd <= Math.max(1, s.length / 50) }
 
 // ---------------------------------------------------------------------------------------------------------- what kind of bytes
@@ -48,7 +50,7 @@ async function inflate(packed, how, most) {
 // ---------------------------------------------------------------------------------------------------------- the notes in the data of a picture
 /** Collects notes up to the limit. kind: 'text', 'exif', 'xmp', 'iptc', 'origin' (Content Credentials, C2PA), 'time', or 'part' (a part that this module does not know). */
 function notebook() {
-    const notes = [], own = { notes, more: 0, add(kind, where, name, size, body) { if (notes.length >= LIMITS.notes) return void own.more++; const l = label(name instanceof Uint8Array ? name : new TextEncoder().encode(name)), w = body ? words(body) : { text: null, hidden: 0, cut: false }; notes.push({ kind, where, name: l.name, size, text: w.text, cut: w.cut, hidden: l.hidden + w.hidden }) } }
+    const notes = [], own = { notes, more: 0, add(kind, where, name, size, body) { if (notes.length >= LIMITS.notes) return void own.more++; const l = label(name instanceof Uint8Array ? name : new TextEncoder().encode(name)), w = body ? words(body) : { text: null, hidden: 0, joiners: 0, cut: false }; notes.push({ kind, where, name: l.name, size, text: w.text, cut: w.cut, hidden: l.hidden + w.hidden, joiners: Math.max(l.joiners, w.joiners) }) } }
     return own
 }
 const PNG_KNOWN = new Set('IHDR PLTE IDAT IEND tRNS cHRM gAMA iCCP sBIT sRGB bKGD hIST pHYs sPLT acTL fcTL fdAT cICP mDCV cLLI oFFs pCAL sCAL sTER gIFg'.split(' '))
@@ -96,25 +98,31 @@ function webp(b, v, book) {
 }
 
 // ---------------------------------------------------------------------------------------------------------- a ZIP, wherever it stands
-/** Finds the last ZIP in the bytes, and reads its list. Unpacks nothing. null: there is none. */
+/** Whether the end of a ZIP at e lies in a file that is stored as it is. data: [the head, the first byte, the end] of each, in order. */
+function within(data, e) { let lo = 0, hi = data.length; while (lo < hi) { const m = lo + hi >> 1; if (data[m][0] <= e) lo = m + 1; else hi = m } const d = data[lo - 1]; return !!d && d[1] <= e && e + 22 <= d[2] }
+/** Finds the ZIP in the bytes, and reads its list. Unpacks nothing. null: there is none. When there are several it is the last one with files in it, as most programs take it,
+ *  and `others` counts the rest, up to 100: another program may open another one. A ZIP that is itself a file of this ZIP is no other. */
 function zip(b, v) {
-    const u16 = i => v.getUint16(i, true), u32 = i => v.getUint32(i, true)
+    const u16 = i => v.getUint16(i, true), u32 = i => v.getUint32(i, true); let out = null, spare = null, data = null
     for (let e = b.length - 22; e >= 0; e--) {
-        if (b[e] !== 80 || b[e + 1] !== 75 || b[e + 2] !== 5 || b[e + 3] !== 6) continue;
-        const count = u16(e + 10), size = u32(e + 12), off = u32(e + 16), base = { from: null, size: null, files: [], more: 0, folders: 0, whole: true, state: 'read' }
-        if (count === 65535 || size === 0xffffffff || off === 0xffffffff) { if (e >= 20 && u32(e - 20) === 0x07064b50) return { ...base, whole: false, state: 'zip64' }; if (count !== 65535) continue }
-        const list = e - size, shift = list - off; if (list < 0 || shift < 0 || count && (size < 46 || u32(list) !== 0x02014b50) || !count && size) continue          // shift: what stands before the ZIP
-        const out = { ...base }; let p = list, i = 0, first = list          // first: where the first file of it really stands
+        if (b[e] !== 80 || b[e + 1] !== 75 || b[e + 2] !== 5 || b[e + 3] !== 6) continue
+        const count = u16(e + 10), size = u32(e + 12), off = u32(e + 16), base = { from: null, size: null, files: [], more: 0, folders: 0, whole: true, state: 'read', others: 0 }
+        if ((count === 65535 || size === 0xffffffff || off === 0xffffffff) && e >= 20 && u32(e - 20) === 0x07064b50) { if (out) { if (!within(data, e) && ++out.others >= 100) return out } else if (spare?.state === 'zip64') spare.others = Math.min(100, spare.others + 1); else spare = { ...base, whole: false, state: 'zip64' }; continue }
+        const list = e - size, shift = list - off; if (list < 0 || shift < 0) continue          // shift: what stands before the ZIP
+        if (!count && !size) { spare ??= { ...base, from: e, size: Math.min(b.length, e + 22 + u16(e + 20)) - e }; continue }          // an empty one, which could stand there to hide a true one
+        if (size < 46 || u32(list) !== 0x02014b50) continue
+        if (out) { if (!within(data, e) && ++out.others >= 100) return out; continue }
+        out = { ...base, others: spare?.state === 'zip64' ? 1 + spare.others : 0 }; data = []; let p = list, i = 0, first = list          // first: where the first file of it really stands
         for (; i < count && p + 46 <= e && u32(p) === 0x02014b50; i++) {
             const n = u16(p + 28), next = p + 46 + n + u16(p + 30) + u16(p + 32); if (next > e) break
-            const raw = b.subarray(p + 46, p + 46 + n), flags = u16(p + 8), how = u16(p + 10), at = shift + u32(p + 42); if (at < first && u32(at) === 0x04034b50) first = at
+            const raw = b.subarray(p + 46, p + 46 + n), flags = u16(p + 8), how = u16(p + 10), packed = u32(p + 20), at = shift + u32(p + 42); if (at < list && u32(at) === 0x04034b50) { first = Math.min(first, at); const from = at + 30 + u16(at + 26) + u16(at + 28); data.push([at, from, how ? from : Math.min(list, from + packed)]) }
             if (n && (raw[n - 1] === 47 || raw[n - 1] === 92)) out.folders++; else if (out.files.length >= LIMITS.files) out.more++
-            else out.files.push({ ...label(raw), size: u32(p + 24), packed: u32(p + 20), stuck: flags & 0x2041 || how === 99 ? 'password' : how && how !== 8 ? 'method' : '', at, entry: p })
+            else out.files.push({ ...label(raw), size: u32(p + 24), packed, stuck: flags & 0x2041 || how === 99 ? 'password' : how && how !== 8 ? 'method' : '', at, entry: p })
             p = next
         }
-        out.from = first; out.size = Math.min(b.length, e + 22 + u16(e + 20)) - first; out.whole = i === count && p === e; return out
+        out.from = first; out.size = Math.min(b.length, e + 22 + u16(e + 20)) - first; out.whole = i === count && p === e; data.sort(([a], [b]) => a - b); data.forEach((d, i) => { d[2] = Math.min(d[2], data[i + 1]?.[0] ?? list) })
     }
-    return null
+    return out ?? spare
 }
 const TABLE = Uint32Array.from({ length: 256 }, (_, n) => { for (let i = 0; i < 8; i++) n = n & 1 ? n >>> 1 ^ 0xedb88320 : n >>> 1; return n })
 const crc32 = b => { let c = -1; for (let i = 0; i < b.length; i++) c = TABLE[(c ^ b[i]) & 255] ^ c >>> 8; return ~c >>> 0 }
@@ -132,17 +140,17 @@ export async function look(blob) {
         width: walk?.width ?? 0, height: walk?.height ?? 0,   // as the file says; 0: not known
         looked: walk ? 'all' : 'zip',                         // 'zip': of this kind only a ZIP is looked for. There may be notes, and bytes after its end, that nobody sees here
         end: walk ? walk.end : null,                          // where the picture ends. null with looked 'all': it has no proper end, it is cut or damaged
-        after: rest?.length ? { from: walk.end, size: rest.length, kind: first, ...first === 'text' ? words(rest) : { text: null, hidden: 0, cut: false } } : null,
-        notes: book.notes, moreNotes: book.more,              // { kind, where, name, size, text, cut, hidden }. text null: it is there, and not shown
-        zip: z && { ...z, place: z.from === null ? null : walk?.end ? z.from >= walk.end ? 'after' : 'inside' : z.from === 0 ? 'whole' : 'inside' },          // files: { name, hidden, size, packed, stuck, at, entry }. size: as the ZIP says
+        after: rest?.length ? { from: walk.end, size: rest.length, kind: first, ...first === 'text' ? words(rest) : { text: null, hidden: 0, joiners: 0, cut: false } } : null,
+        notes: book.notes, moreNotes: book.more,              // { kind, where, name, size, text, cut, hidden, joiners }. text null: it is there, and not shown
+        zip: z && { ...z, place: z.from === null ? null : walk?.end ? z.from >= walk.end ? 'after' : 'inside' : z.from === 0 ? 'whole' : 'inside' },          // files: { name, hidden, joiners, size, packed, stuck, at, entry }. size: as the ZIP says
     }
 }
 
-/** One file of the ZIP. most: bytes at the most. Gives { bytes, size, cut, kind, text, hidden, honest }: honest is false when its size or its check is not as the ZIP says; null when it was cut, so nobody knows. text: null when it is no text. */
+/** One file of the ZIP. most: bytes at the most. Gives { bytes, size, cut, kind, text, hidden, joiners, honest }: honest is false when its size or its check is not as the ZIP says; null when it was cut, so nobody knows. text: null when it is no text. */
 export async function openFile(blob, { entry }, { most = LIMITS.open } = {}) {
     const b = await read(blob), v = new DataView(b.buffer), u16 = i => v.getUint16(i, true), u32 = i => v.getUint32(i, true), z = zip(b, v), f = z?.files.find(x => x.entry === entry); if (!f) no('damaged'); if (f.stuck) no(f.stuck)
     const at = f.at, n = u16(entry + 28); if (at + 30 > entry || u32(at) !== 0x04034b50) no('damaged'); const from = at + 30 + u16(at + 26) + u16(at + 28); if (from + f.packed > entry) no('damaged')
     if (u16(at + 26) !== n) no('names'); for (let i = 0; i < n; i++) if (b[at + 30 + i] !== b[entry + 46 + i]) no('names')          // two names for one file: one of the two lies
-    const inside = b.subarray(from, from + f.packed), how = u16(entry + 10), got = how ? await inflate(inside, 'deflate-raw', most) : { bytes: inside.slice(0, most), cut: inside.length > most }, isText = got.bytes.length === 0 || looksText(got.bytes), w = isText ? words(got.bytes) : { text: null, hidden: 0, cut: false }
-    return { bytes: got.bytes, size: got.bytes.length, cut: got.cut || w.cut, kind: got.bytes.length ? kindOf(got.bytes) : 'text', text: w.text, hidden: w.hidden, honest: got.cut ? null : got.bytes.length === f.size && crc32(got.bytes) === u32(entry + 16) }
+    const inside = b.subarray(from, from + f.packed), how = u16(entry + 10), got = how ? await inflate(inside, 'deflate-raw', most) : { bytes: inside.slice(0, most), cut: inside.length > most }, isText = got.bytes.length === 0 || looksText(got.bytes), w = isText ? words(got.bytes) : { text: null, hidden: 0, joiners: 0, cut: false }
+    return { bytes: got.bytes, size: got.bytes.length, cut: got.cut || w.cut, kind: got.bytes.length ? kindOf(got.bytes) : 'text', text: w.text, hidden: w.hidden, joiners: w.joiners, honest: got.cut ? null : got.bytes.length === f.size && crc32(got.bytes) === u32(entry + 16) }
 }
