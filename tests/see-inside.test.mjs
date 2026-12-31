@@ -5,7 +5,7 @@ import { deflateSync } from 'node:zlib'
 import { readFileSync, readdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { u8, cat, blob, chunk, png, SIG, zip, seg, jpeg, riff, webp } from './makers.mjs'
-import { look, openFile, onlyZip, plain, kindOf, SeeFault, LIMITS, BLIND } from '../site/v0.2.0/see-inside.mjs'
+import { look, openFile, onlyZip, plain, kindOf, SeeFault, LIMITS, BLIND } from '../site/v0.2.1/see-inside.mjs'
 
 const fails = (p, code) => assert.rejects(p, e => e instanceof SeeFault && e.code === code)
 
@@ -78,7 +78,7 @@ test('any file, cut and changed anywhere: an answer or a SeeFault, never another
     }
 })
 test('the module touches no page, no storage, no log and no address; the viewer asks nothing and takes no markup; and files.json is true', () => {
-    const at = new URL('../site/v0.2.0/', import.meta.url), code = readFileSync(new URL('see-inside.mjs', at), 'utf8').replace(/\/\*[^]*?\*\//g, '').replace(/\s\/\/ .*$/gm, ''); assert.doesNotMatch(code, /\b(document|window|localStorage|sessionStorage|indexedDB|console|postMessage|fetch|eval|import|innerHTML)\b/); assert.deepEqual(code.match(/https?:[^'"\s]+/g), ['http://ns.adobe.com/xap/1.0/'])
+    const at = new URL('../site/v0.2.1/', import.meta.url), code = readFileSync(new URL('see-inside.mjs', at), 'utf8').replace(/\/\*[^]*?\*\//g, '').replace(/\s\/\/ .*$/gm, ''); assert.doesNotMatch(code, /\b(document|window|localStorage|sessionStorage|indexedDB|console|postMessage|fetch|eval|import|innerHTML)\b/); assert.deepEqual(code.match(/https?:[^'"\s]+/g), ['http://ns.adobe.com/xap/1.0/'])
     for (const f of ['viewer.mjs', 'markdown.mjs', 'words.mjs']) assert.doesNotMatch(readFileSync(new URL(f, at), 'utf8').replace(/\/\*[^]*?\*\//g, ''), /\b(localStorage|sessionStorage|indexedDB|console|postMessage|fetch|XMLHttpRequest|sendBeacon|WebSocket|eval|innerHTML|outerHTML|insertAdjacentHTML|setHTMLUnsafe|DOMParser|location|cookie)\b|\bimport\(|https?:/, f)
     const { sha256 } = JSON.parse(readFileSync(new URL('files.json', at))); assert.deepEqual(Object.keys(sha256).sort(), readdirSync(at, { recursive: true }).filter(f => /\./.test(f) && f !== 'files.json').sort()); for (const [f, h] of Object.entries(sha256)) assert.equal(createHash('sha256').update(readFileSync(new URL(f, at))).digest('hex'), h, f)
 })

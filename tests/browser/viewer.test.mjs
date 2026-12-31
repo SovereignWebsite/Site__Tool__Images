@@ -1,5 +1,5 @@
 /* viewer.test.mjs: the viewer in a real browser, with files that the test makes itself.
- *   [VERSION=v0.2.0] [LIVE=https://images.tool.sovereignweb.site] [AXE=<axe.min.js>] node --test tests/browser/viewer.test.mjs */
+ *   [VERSION=v0.2.1] [LIVE=https://images.tool.sovereignweb.site] [AXE=<axe.min.js>] node --test tests/browser/viewer.test.mjs */
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -10,7 +10,7 @@ import path from 'node:path'
 import { serve } from './serve.mjs'
 import { cat, chunk, zip, jpeg, seg, webp } from '../makers.mjs'
 
-const VERSION = process.env.VERSION ?? 'v0.2.0', ROOT = path.resolve(import.meta.dirname, '../../site'); let browser, server, base, dir
+const VERSION = process.env.VERSION ?? 'v0.2.1', ROOT = path.resolve(import.meta.dirname, '../../site'); let browser, server, base, dir
 before(async () => {
     const { chromium } = await import('playwright').catch(() => import(path.join(execFileSync('npm', ['root', '-g']).toString().trim(), 'playwright/index.mjs')))
     if (process.env.LIVE) base = `${process.env.LIVE.replace(/\/$/, '')}/${VERSION}/`; else { server = await serve(ROOT); base = `http://localhost:${server.address().port}/${VERSION}/` }
@@ -58,6 +58,19 @@ test('the example, paste, and what the site is told', async () => {
         const d = new DataTransfer(); d.items.add(new File(['x'], 'image.png')); dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, cancelable: true })); await new Promise(ok => setTimeout(ok, 300)); v.reset(); v.end(); return { first, about, above, pt, told, left: el.childNodes.length }
     }, [...cat(real(), zip([{ name: 'a.txt', data: 'hey' }]))])
     assert.deepEqual({ ...got, told: got.told.map(r => r && [r.from, r.name, r.files, r.fault]) }, { first: 'a.txt', about: 'What it is', above: true, pt: true, left: 0, told: [['page', 'p.png', [{ name: 'a.txt', size: 3 }], null], ['example', 'e.png', [{ name: 'a.txt', size: 3 }], null], ['paste', 'image.png', [], null], null] }); await end()
+})
+test('the button for a photo: at the notes of a camera, of a program and of an agency, in the list and at the note, with the name of the file; at no other note', async () => {
+    const { page, end } = await visit(), xap = 'http://ns.adobe.com/xap/1.0/\0', files = { exif: jpeg(seg(0xe1, 'Exif\0\0II*\0')), xmp: jpeg(seg(0xe1, `${xap}<x:xmpmeta/>`)), iptc: jpeg(seg(0xed, 'Photoshop 3.0\0')), text: jpeg(seg(0xfe, 'hello')), none: jpeg() }
+    const got = await page.evaluate(async files => {
+        const { seeInside } = await import('./viewer.mjs'), { words } = await import('./words.mjs'), el = document.createElement('div'), told = [], out = {}; document.querySelector('main').replaceChildren(el); const v = seeInside(el, { words: words.en, photo: (blob, name) => told.push([blob.size, name]), photoWords: 'To the photo tool' })
+        const press = () => { const all = [...el.querySelectorAll('button')].filter(b => b.textContent === 'To the photo tool'); all.forEach(b => b.click()); return all.length }
+        for (const [k, bytes] of Object.entries(files)) { told.length = 0; await v.look(new Blob([Uint8Array.from(bytes)]), { name: `${k}.jpg` }); const list = press(); if (k !== 'none') { el.querySelector('[data-i="0"]').click(); await new Promise(ok => setTimeout(ok, 50)) } out[k] = [list, k === 'none' ? 0 : press(), told.every(([n, name]) => n === bytes.length && name === `${k}.jpg`)] }
+        v.end(); return out
+    }, Object.fromEntries(Object.entries(files).map(([k, b]) => [k, [...b]]))); assert.deepEqual(got, { exif: [1, 1, true], xmp: [1, 1, true], iptc: [1, 1, true], text: [0, 0, true], none: [0, 0, true] }); await end()
+})
+test('a list keeps its numbers and its dots on a site whose own style takes them away', async () => {
+    const { page, give, end } = await visit(); await page.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('ul, ol { list-style: none }'); document.adoptedStyleSheets = [s] }); await give('l.png', cat(real(), zip([{ name: 'l.md', data: '1. one\n2. two\n\n- three' }]))); await open(page, 0); await page.waitForSelector('.si-md')
+    assert.deepEqual(await page.evaluate(() => ['.si-md ol', '.si-md ul'].map(q => getComputedStyle(document.querySelector(q)).listStyleType)), ['decimal', 'disc']); await end()
 })
 test('Markdown: lists in lists, code, quotes; and texts made to be slow are not', async () => {
     const { page, end } = await visit(), r = await page.evaluate(async () => {
